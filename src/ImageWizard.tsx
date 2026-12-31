@@ -2,9 +2,22 @@ import { useEffect, useState } from 'react'
 import { type Chart } from './model'
 import { type ImageSettings, renderImage } from './imageChart'
 import { ChartCanvas } from './ChartCanvas'
+import { parseDimension } from './dimensions'
 
 const defaults: ImageSettings = { cols: 70, rows: 50, colors: 4, fit: 'contain', zoom: 1, panX: 0, panY: 0, stitchRatio: 1, background: '#f6efdc' }
 const bounded = (n: number, min: number, max: number) => Math.max(min,Math.min(max,Math.round(n)))
+function DimensionInput({ value, onCommit }: { value: number; onCommit: (value: number) => void }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => { setText(String(value)) }, [value])
+  function commit() {
+    const next = parseDimension(text,value)
+    setText(String(next))
+    if (next !== value) onCommit(next)
+  }
+  return <input type="text" inputMode="numeric" pattern="[0-9]*" value={text}
+    onChange={e => setText(e.target.value.replace(/[^0-9]/g,''))}
+    onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}/>
+}
 export function ImageWizard({ onEdit, onCancel }: { onEdit: (chart: Chart) => void; onCancel: () => void }) {
   const [settings, setSettings] = useState(defaults)
   const [source, setSource] = useState<{ image: HTMLImageElement; url: string; name: string } | null>(null)
@@ -84,8 +97,8 @@ export function ImageWizard({ onEdit, onCancel }: { onEdit: (chart: Chart) => vo
     {source && <>
       <label>チャート名<input value={name} maxLength={80} onChange={e => setName(e.target.value)}/></label>
       <div className="fields">
-        <label>目数（横）<input type="number" min="1" max="500" value={settings.cols} onChange={e => dimensions('cols',Number(e.target.value))}/></label>
-        <label>段数（縦）<input type="number" min="1" max="500" value={settings.rows} onChange={e => dimensions('rows',Number(e.target.value))}/></label>
+        <label>目数（横）<DimensionInput value={settings.cols} onCommit={value => dimensions('cols',value)}/></label>
+        <label>段数（縦）<DimensionInput value={settings.rows} onCommit={value => dimensions('rows',value)}/></label>
       </div>
       <label className="check"><input type="checkbox" checked={locked} onChange={e => setLocked(e.target.checked)}/> 元画像の縦横比を維持</label>
       <label>使用色数（最大） {settings.colors} 色<input type="range" min="1" max="16" value={settings.colors} onChange={e => change({ ...settings, colors: Number(e.target.value) })}/></label>
