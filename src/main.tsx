@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { type Chart, type Yarn, advance, createChart, direction, isChart, location, runLength, sampleChart, undo } from './model'
-import { loadCharts, saveChanges } from './storage'
+import { type Chart, type Yarn, advance, createChart, isChart, location, runLength, undo } from './model'
+import { defaultAppearance, loadCharts, saveAppearance, saveChanges, type Appearance } from './storage'
 import { ChartCanvas } from './ChartCanvas'
 import { ChartThumbnail } from './ChartThumbnail'
+import { frameFromFill, readableInk } from './colors'
 import { ImageWizard } from './ImageWizard'
-import '@fontsource/vt323/latin-400.css'
 import './style.css'
 
 function Bear() {
@@ -25,24 +25,88 @@ function Bear() {
 function Swatch({ yarn, className = '' }: { yarn: Yarn; className?: string }) {
   return <span className={'swatch '+className} style={{ backgroundColor: yarn.color }} title={yarn.name} />
 }
-type Screen = 'progress' | 'list' | 'edit' | 'settings' | 'image'
+type MenuKind = 'blank' | 'image' | 'create' | 'list' | 'settings'
+function MenuIcon({ kind }: { kind: MenuKind }) {
+  return <svg className="menu-icon" viewBox="0 0 48 48" aria-hidden="true">
+    <g stroke="var(--edge)" strokeWidth="2.5" strokeLinejoin="miter" fill="#faf4e7">
+      {(kind === 'blank' || kind === 'create') && <>
+        <path d="M10 5h21l8 8v30H10z"/><path d="M30 5v10h9" fill="#a9cae8"/>
+        <path d="M15 21h18M15 27h18M15 33h18M21 18v19M27 18v19" fill="none" strokeWidth="1.5"/>
+        {kind === 'create' && <path d="M5 31h5v-5h6v5h5v6h-5v5h-6v-5H5z" fill="#9dc4e7"/>}
+      </>}
+      {kind === 'image' && <><path d="M5 8h38v32H5z"/><circle cx="32" cy="17" r="4" fill="#f0cf9f"/><path d="M7 36l11-15 8 10 5-6 10 11z" fill="#9dc4e7"/></>}
+      {kind === 'list' && <><path d="M9 6h28v32H9z" fill="#a9cae8"/><path d="M5 13h32v30H5z"/><path d="M11 20h19M11 27h19M11 34h14" fill="none"/></>}
+      {kind === 'settings' && <><path d="M6 12h36M6 24h36M6 36h36" fill="none"/><path d="M13 7h7v10h-7zM28 19h7v10h-7zM16 31h7v10h-7z" fill="#9dc4e7"/></>}
+    </g>
+  </svg>
+}
+function MenuCard({ kind, title, description, onClick }: {
+  kind: MenuKind; title: string; description?: string; onClick: () => void
+}) {
+  return <button className="menu-card" onClick={onClick}>
+    <span className="menu-icon-box"><MenuIcon kind={kind}/></span>
+    <span className="menu-copy"><strong>{title}</strong>{description && <span>{description}</span>}</span>
+    <span className="menu-arrow" aria-hidden="true">›</span>
+  </button>
+}
+function HomePage({ navigate }: { navigate: (screen: 'create' | 'list' | 'settings') => void }) {
+  return <>
+    <section className="panel home-hero">
+      <div className="hero-copy">
+        <h2>かぎ針編み<br/>ドットチャート</h2>
+        <p>模様を作って、編み進める。<br/>チャートと進捗をひとつの場所に。</p>
+      </div>
+      <svg className="hero-art" viewBox="0 0 120 120" aria-hidden="true">
+        <defs><pattern id="hero-grid" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M9 0H0V9" fill="none" stroke="#a8a5c7" strokeWidth="1"/></pattern></defs>
+        <path d="M5 5h108v108H5z" fill="#e5e3fa" stroke="var(--edge)" strokeWidth="3"/>
+        <path d="M10 10h98v98H10z" fill="url(#hero-grid)"/>
+        <path d="M22 31h9v-9h18v9h9v9h9v-9h9v-9h18v9h9v27h-9v9h-9v9h-9v9h-9v9h-9v-9h-9v-9h-9v-9h-9v-9h-9z" fill="#72add3" stroke="var(--edge)" strokeWidth="2"/>
+        <path d="M36 35h9v9h-9zM72 47h9v9h-9z" fill="#faf4e7"/>
+      </svg>
+    </section>
+    <nav className="menu-grid home-menu" aria-label="メインメニュー">
+      <MenuCard kind="create" title="新規作成" onClick={() => navigate('create')}/>
+      <MenuCard kind="list" title="保存済みチャート一覧" onClick={() => navigate('list')}/>
+      <MenuCard kind="settings" title="設定" onClick={() => navigate('settings')}/>
+    </nav>
+    <p className="home-note">データはこのブラウザ内に保存されます。</p>
+  </>
+}
+type Screen = 'home' | 'create' | 'progress' | 'list' | 'edit' | 'settings' | 'image'
 function App() {
   const [charts, setCharts] = useState<Chart[]>([])
   const [active, setActive] = useState('')
   const [ready, setReady] = useState(false)
-  const [screen, setScreen] = useState<Screen>('progress')
+  const [screen, setScreen] = useState<Screen>('home')
   const [zoom, setZoom] = useState(1)
   const [error, setError] = useState('')
   const [draft, setDraft] = useState<Chart | null>(null)
   const [brush, setBrush] = useState(0)
   const [fromImage, setFromImage] = useState(false)
+  const [appearance, setAppearance] = useState<Appearance>(defaultAppearance)
   const file = useRef<HTMLInputElement>(null)
   const chartScroll = useRef<HTMLDivElement>(null)
   const zoomToCursor = useRef(false)
-  const editReturn = useRef<'progress' | 'list' | 'image'>('progress')
+  const editReturn = useRef<'progress' | 'list' | 'image' | 'create'>('progress')
+  const imageReturn = useRef<'list' | 'create'>('create')
   const persisted = useRef<{ charts: Chart[]; active: string }>({ charts: [], active: '' })
   const saveQueue = useRef<Promise<void>>(Promise.resolve())
   const chart = charts.find(c => c.id === active)
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--page-bg',appearance.background)
+    root.style.setProperty('--paper',appearance.fill)
+    root.style.setProperty('--edge',frameFromFill(appearance.fill))
+    root.style.setProperty('--blue',appearance.button)
+    root.style.setProperty('--button-ink',readableInk(appearance.button))
+    root.style.setProperty('--panel-ink',readableInk(appearance.fill))
+    root.style.setProperty('--page-ink',readableInk(appearance.background))
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',appearance.background)
+  }, [appearance])
+  function changeAppearance(next: Appearance) {
+    setAppearance(next)
+    saveAppearance(next).catch(() => setError('色設定の保存に失敗しました。'))
+  }
   useLayoutEffect(() => {
     if (!zoomToCursor.current || !chart || !chartScroll.current) return
     zoomToCursor.current = false
@@ -61,9 +125,10 @@ function App() {
     let live = true
     loadCharts().then(data => {
       if (!live) return
-      const list = data.charts.length ? data.charts : [sampleChart()]
+      const list = data.charts
+      setAppearance(data.appearance)
       persisted.current = { charts: data.charts, active: data.active ?? '' }
-      setCharts(list); setActive(list.some(c => c.id === data.active) ? data.active! : list[0].id); setReady(true)
+      setCharts(list); setActive(list.some(c => c.id === data.active) ? data.active! : list[0]?.id ?? ''); setReady(true)
     }).catch(() => { if (live) setError('保存領域を開けませんでした。ブラウザの設定を確認してください。') })
     return () => { live = false }
   }, [])
@@ -78,16 +143,23 @@ function App() {
   }, [charts, active, ready])
   function move(n: number) { if (chart) setCharts(old => old.map(c => c.id === chart.id ? advance(c,n) : c)) }
   function back() { if (chart) setCharts(old => old.map(c => c.id === chart.id ? undo(c) : c)) }
-  function edit(c: Chart, origin: 'progress' | 'list' | 'image' = 'progress') {
+  function edit(c: Chart, origin: 'progress' | 'list' | 'image' | 'create' = 'progress') {
     editReturn.current = origin
     setDraft(structuredClone(c)); setBrush(0); setScreen('edit')
   }
-  function newChart() { edit(createChart('新しいチャート', 20, 20),'list') }
+  function newChart(origin: 'list' | 'create') { edit(createChart('新しいチャート', 20, 20),origin) }
+  function startImage(origin: 'list' | 'create') {
+    imageReturn.current = origin; setFromImage(true); setScreen('image')
+  }
+  function cancelImage() { setFromImage(false); setScreen(imageReturn.current) }
   function saveDraft() {
     if (!draft || !isChart(draft)) { setError('チャートの内容を確認してください。'); return }
     const next = { ...draft, updatedAt: new Date().toISOString() }
+    const existing = charts.some(c => c.id === next.id)
     setCharts(old => old.some(c => c.id === next.id) ? old.map(c => c.id === next.id ? next : c) : [...old, next])
-    setActive(next.id); setScreen('progress'); setDraft(null); setFromImage(false)
+    if (existing && editReturn.current === 'list') setScreen('list')
+    else { setActive(next.id); setScreen('progress') }
+    setDraft(null); setFromImage(false)
   }
   function cancelEdit() {
     setDraft(null)
@@ -95,8 +167,8 @@ function App() {
   }
   function goBack() {
     if (screen === 'edit') { cancelEdit(); return }
-    if (screen === 'image') { setFromImage(false); setScreen('list'); return }
-    setScreen(screen === 'progress' ? 'list' : 'progress')
+    if (screen === 'image') { cancelImage(); return }
+    setScreen(screen === 'progress' ? 'list' : 'home')
   }
   function exportData() {
     const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, charts, active }, null, 2)], { type: 'application/json' }))
@@ -117,19 +189,27 @@ function App() {
     } catch { setError('JSON形式が無効です。エクスポートしたファイルを選択してください。') }
     if (file.current) file.current.value = ''
   }
-  if (!ready || !chart) return <main className="shell"><p>{error || '読み込み中…'}</p></main>
-  const loc = location(chart)
-  const total = chart.rows*chart.cols
-  const run = runLength(chart)
-  const yarn = chart.palette[loc.color]
-  const upcoming = Array.from({ length: Math.min(10, total-chart.position) }, (_, i) => location(chart,chart.position+i))
+  if (!ready) return <main className="shell"><p>{error || '読み込み中…'}</p></main>
+  const loc = chart ? location(chart) : null
+  const total = chart ? chart.rows*chart.cols : 0
+  const run = chart ? runLength(chart) : 0
+  const yarn = chart && loc ? chart.palette[loc.color] : null
+  const upcoming = chart ? Array.from({ length: Math.min(10, total-chart.position) }, (_, i) => location(chart,chart.position+i)) : []
   return <main className="shell">
     <header className="top">
-      <div><div className="eyebrow">CROCHET JOURNAL</div><h1>{screen === 'progress' ? chart.name + ' / ' + chart.cols + ' × ' + chart.rows : screen === 'list' ? 'CHARTS' : screen === 'edit' ? 'EDIT CHART' : screen === 'image' ? 'IMAGE CHART' : 'SETTINGS'}</h1></div>
-      <button className="small" onClick={goBack}>{screen === 'progress' ? '一覧 ▾' : '戻る'}</button>
+      <div><h1>{screen === 'home' ? 'ドット編みチャート' : screen === 'progress' && chart ? chart.name + ' / ' + chart.cols + ' × ' + chart.rows : screen === 'list' ? '保存済みチャート' : screen === 'create' ? '新規作成' : screen === 'edit' ? 'EDIT CHART' : screen === 'image' ? 'IMAGE CHART' : '設定'}</h1></div>
+      {screen !== 'home' && <button className="small" onClick={goBack}>戻る</button>}
     </header>
     {error && <div role="alert" className="notice">{error} <button onClick={() => setError('')}>閉じる</button></div>}
-    {screen === 'progress' && <>
+    {screen === 'home' && <HomePage navigate={setScreen}/>}
+    {screen === 'create' && <section className="panel secondary">
+      <h2>チャートの作成方法</h2>
+      <div className="menu-grid">
+        <MenuCard kind="blank" title="0からチャート作成" description="目数・段数を決めて、好きな色でマスを塗ります。" onClick={() => newChart('create')}/>
+        <MenuCard kind="image" title="画像からチャート作成" description="写真やイラストを選び、色数や大きさを調整します。" onClick={() => startImage('create')}/>
+      </div>
+    </section>}
+    {screen === 'progress' && chart && loc && yarn && <>
       <section className="panel status">
         <div className="metrics">
           <div><div className="label">ROW</div><div className="number">{loc.done ? chart.rows : loc.row+1} <small>/ {chart.rows}</small></div></div>
@@ -144,7 +224,10 @@ function App() {
       <section className="panel chart-panel">
         <div className="section-head"><h2>CHART</h2><button className="small" onClick={() => { zoomToCursor.current = true; setZoom(z => z === 1 ? 2 : 1) }}>{zoom === 1 ? 'ZOOM +' : 'ZOOM −'}</button></div>
         <div ref={chartScroll} className="chart-scroll"><div className="canvas-wrap" style={{ width: (zoom*100)+'%' }}><ChartCanvas chart={chart}/></div></div>
-        <div className="legend">{chart.palette.map((p,i) => <span key={i}><Swatch yarn={p}/>{p.name}</span>)}<span><i className="legend-done"/>DONE</span><span><i className="legend-next"/>NEXT</span></div>
+        <div className="chart-bottom">
+          <div className="legend">{chart.palette.map((p,i) => <span key={i}><Swatch yarn={p}/>{p.name}</span>)}<span><i className="legend-done"/>DONE</span><span><i className="legend-next"/>NEXT</span></div>
+          <button className="small chart-edit" onClick={() => edit(chart)}>チャート編集</button>
+        </div>
       </section>
       <section className="panel preview">
         <h2>NEXT 10 STITCHES</h2>
@@ -154,36 +237,45 @@ function App() {
         <button className="panel run" disabled={!run} onClick={() => move(run)}><span className="yarn"><Swatch yarn={yarn}/> {loc.done ? 'DONE' : yarn.name}</span><strong>+{run} {run === 1 ? 'STITCH' : 'STITCHES'}</strong></button>
         <div className="action-pair"><button disabled={loc.done} onClick={() => move(1)}>+1 STITCH</button><button disabled={!chart.history.length} onClick={back}>UNDO 1</button></div>
       </section>
-      <footer><button className="small" onClick={() => edit(chart)}>チャート編集</button><button className="small" onClick={() => setScreen('settings')}>設定・データ管理</button></footer>
     </>}
     {screen === 'list' && <section className="panel chart-list">
       <div className="list-header"><div className="list-actions">
-        <button onClick={newChart}>＋ 新規チャート</button>
-        <button onClick={() => { setFromImage(true); setScreen('image') }}>▧ 画像からチャートを作成</button>
-      </div><h2>保存済みチャート</h2></div>
+        <button onClick={() => newChart('list')}>＋ 新規チャート</button>
+        <button onClick={() => startImage('list')}>▧ 画像からチャートを作成</button>
+      </div></div>
       <div className="list-scroll">
-      {charts.map(c => <button className="list-item" key={c.id} onClick={() => { setActive(c.id); setScreen('progress'); setZoom(1) }}>
-        <ChartThumbnail chart={c}/><span className="list-info"><b>{c.name}</b><span>{c.cols} × {c.rows} · {Math.floor(c.position/(c.rows*c.cols)*100)}%</span></span>
-      </button>)}
+      {!charts.length && <p className="empty-list">保存済みのチャートはまだありません。</p>}
+      {charts.map(c => <div className="list-entry" key={c.id}>
+        <button className="list-item" onClick={() => { setActive(c.id); setScreen('progress'); setZoom(1) }}>
+          <ChartThumbnail chart={c}/><span className="list-info"><b>{c.name}</b><span>{c.cols} × {c.rows} · {Math.floor(c.position/(c.rows*c.cols)*100)}%</span></span>
+        </button>
+        <button className="list-edit" aria-label={c.name+' を編集'} onClick={() => edit(c,'list')}>編集</button>
+      </div>)}
       </div>
     </section>}
     {fromImage && (screen === 'image' || screen === 'edit') && <div hidden={screen !== 'image'}>
-      <ImageWizard onCancel={() => { setFromImage(false); setScreen('list') }} onEdit={c => edit(c,'image')}/>
+      <ImageWizard onCancel={cancelImage} onEdit={c => edit(c,'image')}/>
     </div>}
     {screen === 'settings' && <section className="panel secondary"><h2>設定・データ管理</h2>
+      <fieldset className="theme-picker">
+        <legend>キュートの配色</legend>
+        <label className="color-setting">背景<input type="color" value={appearance.background} onChange={e => changeAppearance({ ...appearance, background: e.target.value })}/></label>
+        <label className="color-setting">枠内の塗りつぶし<input type="color" value={appearance.fill} onChange={e => changeAppearance({ ...appearance, fill: e.target.value })}/></label>
+        <label className="color-setting">ボタン<input type="color" value={appearance.button} onChange={e => changeAppearance({ ...appearance, button: e.target.value })}/></label>
+        <button onClick={() => changeAppearance({ ...defaultAppearance })}>初期の配色に戻す</button>
+      </fieldset>
       <p>データはこのブラウザ内に保存されます。端末変更時は JSON を移してください。</p>
       <button onClick={exportData}>JSON エクスポート</button>
       <button onClick={() => file.current?.click()}>JSON インポート</button>
       <input ref={file} hidden type="file" accept=".json,application/json" onChange={e => { const f = e.target.files?.[0]; if (f) void importData(f) }}/>
       <p>インポートしたチャートはコピーとして追加されます。</p>
-      <button onClick={() => edit(chart)}>編み方・チャートを編集</button>
     </section>}
-    {screen === 'edit' && draft && <Editor draft={draft} setDraft={setDraft} brush={brush} setBrush={setBrush} save={saveDraft} cancel={cancelEdit}/>}
+    {screen === 'edit' && draft && <Editor draft={draft} setDraft={setDraft} brush={brush} setBrush={setBrush} save={saveDraft} cancel={cancelEdit} locked={editReturn.current === 'progress'}/>}
   </main>
 }
 
-function Editor({ draft: c, setDraft, brush, setBrush, save, cancel }: {
-  draft: Chart; setDraft: (c: Chart) => void; brush: number; setBrush: (n: number) => void; save: () => void; cancel: () => void
+function Editor({ draft: c, setDraft, brush, setBrush, save, cancel, locked }: {
+  draft: Chart; setDraft: (c: Chart) => void; brush: number; setBrush: (n: number) => void; save: () => void; cancel: () => void; locked: boolean
 }) {
   function resize(rows: number, cols: number) {
     if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 500 || cols > 500) return
@@ -202,15 +294,15 @@ function Editor({ draft: c, setDraft, brush, setBrush, save, cancel }: {
   return <section className="panel secondary editor">
     <label>チャート名<input value={c.name} maxLength={80} onChange={e => setDraft({ ...c, name: e.target.value })}/></label>
     <div className="fields">
-      <label>段数<input type="number" min="1" max="500" key={'r'+c.rows} defaultValue={c.rows} onBlur={e => resize(Number(e.target.value),c.cols)}/></label>
-      <label>目数<input type="number" min="1" max="500" key={'c'+c.cols} defaultValue={c.cols} onBlur={e => resize(c.rows,Number(e.target.value))}/></label>
+      <label>段数<input disabled={locked} type="number" min="1" max="500" key={'r'+c.rows} defaultValue={c.rows} onBlur={e => resize(Number(e.target.value),c.cols)}/></label>
+      <label>目数<input disabled={locked} type="number" min="1" max="500" key={'c'+c.cols} defaultValue={c.cols} onBlur={e => resize(c.rows,Number(e.target.value))}/></label>
     </div>
-    <p className="hint">段数・目数を変更すると進捗と履歴がリセットされます。重なる範囲の色は保持されます。</p>
+    <p className="hint">{locked ? '進捗画面からの編集では段数・目数を変更できません。' : '段数・目数を変更すると進捗と履歴がリセットされます。重なる範囲の色は保持されます。'}</p>
     <div className="fields">
-      <label>編み方<select value={c.mode} onChange={e => setDraft({ ...c, mode: e.target.value as Chart['mode'], position: 0, history: [] })}><option value="flat">平編み</option><option value="round">輪編み</option></select></label>
-      <label>開始方向<select value={c.start} onChange={e => setDraft({ ...c, start: e.target.value as Chart['start'], position: 0, history: [] })}><option value="right">左 → 右</option><option value="left">右 → 左</option></select></label>
+      <label>編み方<select disabled={locked} value={c.mode} onChange={e => setDraft({ ...c, mode: e.target.value as Chart['mode'], position: 0, history: [] })}><option value="flat">平編み</option><option value="round">輪編み</option></select></label>
+      <label>開始方向<select disabled={locked} value={c.start} onChange={e => setDraft({ ...c, start: e.target.value as Chart['start'], position: 0, history: [] })}><option value="right">左 → 右</option><option value="left">右 → 左</option></select></label>
     </div>
-    <p className="hint">編み方・開始方向の変更でも進捗がリセットされます。</p>
+    {!locked && <p className="hint">編み方・開始方向の変更でも進捗がリセットされます。</p>}
     <h2>YARN PALETTE</h2>
     {c.palette.map((p,i) => <div className="palette-row" key={i}>
       <input type="radio" name="brush" checked={brush === i} onChange={() => setBrush(i)} aria-label={p.name+' を選択'}/>

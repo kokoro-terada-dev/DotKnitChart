@@ -23,7 +23,7 @@ function drawBase(ctx: CanvasRenderingContext2D, c: Chart, size: number, width: 
     ctx.strokeStyle = row%5 === 0 ? '#999b9b' : '#c9c8b8'
     ctx.beginPath(); ctx.moveTo(pad,pad+row*size); ctx.lineTo(width-pad,pad+row*size); ctx.stroke()
   }
-  ctx.fillStyle = '#626578'; ctx.font = '9px monospace'; ctx.textAlign = 'center'
+  ctx.fillStyle = '#626578'; ctx.font = '9px "DotGothic16", monospace'; ctx.textAlign = 'center'
   const step = Math.max(1,Math.ceil(13/size/5)*5)
   for (let col=0; col<c.cols; col+=step) ctx.fillText(String(col+1),pad+(col+.5)*size,12)
   ctx.textAlign = 'right'

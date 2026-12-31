@@ -3,6 +3,20 @@ import { type Chart, isChart } from './model.ts'
 type Definition = Omit<Chart, 'position' | 'history'>
 type Progress = Pick<Chart, 'id' | 'position' | 'history' | 'updatedAt'>
 type Snapshot = { charts: Chart[]; active: string }
+export type Appearance = { background: string; fill: string; button: string }
+export const defaultAppearance: Appearance = { background: '#dce8d5', fill: '#fff4db', button: '#c2d3e8' }
+function validColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+}
+function appearanceFrom(value: unknown): Appearance {
+  const a = value && typeof value === 'object' ? value as Partial<Appearance> & { frame?: string } : {}
+  return {
+    background: validColor(a.background) ? a.background : defaultAppearance.background,
+    fill: validColor(a.fill) ? a.fill :
+      validColor(a.frame) && a.frame.toLowerCase() !== '#354477' ? a.frame : defaultAppearance.fill,
+    button: validColor(a.button) ? a.button : defaultAppearance.button
+  }
+}
 let database: Promise<IDBDatabase> | undefined
 
 function split(chart: Chart): { definition: Definition; progress: Progress } {
@@ -40,13 +54,14 @@ function db() {
     request.onblocked = () => { reject(Error('他のタブを閉じて再読み込みしてください。')) }
   })
 }
-export async function loadCharts(): Promise<{ charts: Chart[]; active: string | undefined }> {
+export async function loadCharts(): Promise<{ charts: Chart[]; active: string | undefined; appearance: Appearance }> {
   const d = await db()
   return new Promise((resolve, reject) => {
     const tx = d.transaction(['charts', 'progress', 'settings'], 'readonly')
     const definitions = tx.objectStore('charts').getAll()
     const progress = tx.objectStore('progress').getAll()
     const active = tx.objectStore('settings').get('active')
+    const appearance = tx.objectStore('settings').get('appearance')
     tx.oncomplete = () => {
       const states = new Map((progress.result as Progress[]).map(p => [p.id, p]))
       const charts = (definitions.result as Definition[]).map(def => {
@@ -54,8 +69,18 @@ export async function loadCharts(): Promise<{ charts: Chart[]; active: string | 
         return { ...def, position: p?.position ?? 0, history: p?.history ?? [],
           updatedAt: p && p.updatedAt > def.updatedAt ? p.updatedAt : def.updatedAt }
       }).filter(isChart)
-      resolve({ charts, active: active.result as string | undefined })
+      resolve({ charts, active: active.result as string | undefined, appearance: appearanceFrom(appearance.result) })
     }
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+export async function saveAppearance(appearance: Appearance) {
+  const d = await db()
+  return new Promise<void>((resolve,reject) => {
+    const tx = d.transaction('settings','readwrite')
+    tx.objectStore('settings').put(appearanceFrom(appearance),'appearance')
+    tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error)
   })

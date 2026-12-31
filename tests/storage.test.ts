@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { advance, createChart, undo } from '../src/model.ts'
-import { changes, loadCharts, saveChanges } from '../src/storage.ts'
+import { changes, defaultAppearance, loadCharts, saveChanges, saveAppearance } from '../src/storage.ts'
 
 function open(version?: number): Promise<IDBDatabase> {
   return new Promise((resolve,reject) => {
@@ -35,6 +35,10 @@ test('v1 migration preserves progress and subsequent writes only change progress
   })
   old.close()
   const loaded = await loadCharts()
+  assert.deepEqual(loaded.appearance,defaultAppearance)
+  const appearance = { background: '#ffeedd', fill: '#664488', button: '#aabbcc' }
+  await saveAppearance(appearance)
+  assert.deepEqual((await loadCharts()).appearance,appearance)
   assert.deepEqual(loaded.charts,[original])
   assert.equal(loaded.active,original.id)
   const db = await open()
@@ -48,6 +52,7 @@ test('v1 migration preserves progress and subsequent writes only change progress
   assert.equal(diff.progress.length,1)
   assert.equal(diff.activeChanged,false)
   await saveChanges(before,after)
+  assert.deepEqual((await loadCharts()).appearance,appearance)
   assert.deepEqual(await read(db,'charts',original.id),definition)
   const restored = await loadCharts()
   assert.equal(restored.charts[0].position,3)
