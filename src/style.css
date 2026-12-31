@@ -139,6 +139,9 @@ input:disabled, select:disabled { opacity: .6; cursor: not-allowed; background: 
 .image-wizard input[type=range] { padding: 0; accent-color: #5579ad; }
 .image-wizard .check { display: flex; align-items: center; gap: 8px; }
 .image-wizard .check input { width: auto; }
+.prep { background: var(--paper); box-shadow: none; }
+.prep-canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 55vh; margin: 0 auto; border: 2px solid var(--edge); touch-action: none; cursor: crosshair; }
+.prep input[type=range] { padding: 0; }
 .compare { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .compare figure { margin: 0; min-width: 0; }
 .compare figcaption { margin-bottom: 8px; font-weight: 700; }

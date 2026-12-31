@@ -70,21 +70,50 @@ export type ImageSettings = {
   rows: number; cols: number; colors: number; fit: 'contain' | 'cover';
   zoom: number; panX: number; panY: number; stitchRatio: number; background: string
 }
-export function renderImage(image: HTMLImageElement, settings: ImageSettings): Uint8ClampedArray {
+export type ImageSource = HTMLImageElement | HTMLCanvasElement
+export function imageSize(image: ImageSource) {
+  return image instanceof HTMLCanvasElement
+    ? { width: image.width, height: image.height }
+    : { width: image.naturalWidth, height: image.naturalHeight }
+}
+export function renderImage(image: ImageSource, settings: ImageSettings): Uint8ClampedArray {
   const { rows, cols, fit, zoom, panX, panY, stitchRatio, background } = settings
   const canvas = document.createElement('canvas')
   canvas.width = cols; canvas.height = rows
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw Error('Canvasを利用できません')
   ctx.fillStyle = background; ctx.fillRect(0,0,cols,rows)
+  const source = imageSize(image)
   // Work in physical stitch proportions, then map back to chart coordinates.
   const targetWidth = cols*stitchRatio
-  const scale = (fit === 'cover' ? Math.max : Math.min)(targetWidth/image.naturalWidth, rows/image.naturalHeight) * zoom
-  const w = image.naturalWidth*scale/stitchRatio, h = image.naturalHeight*scale
+  const scale = (fit === 'cover' ? Math.max : Math.min)(targetWidth/source.width, rows/source.height) * zoom
+  const w = source.width*scale/stitchRatio, h = source.height*scale
   const x = (cols-w)/2 + panX/100*Math.abs(cols-w)/2
   const y = (rows-h)/2 + panY/100*Math.abs(rows-h)/2
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(image,x,y,w,h)
   return ctx.getImageData(0,0,cols,rows).data
+}
+
+// Keep the replacement background as one yarn color during reduction.
+export function quantizeWithBackground(pixels: Uint8ClampedArray, width: number, height: number,
+  colors: number, name: string, background: string): Chart {
+  if (colors < 2 || !/^#[0-9a-f]{6}$/i.test(background)) return quantize(pixels,width,height,colors,name)
+  const [r,g,b]=[1,3,5].map(i => parseInt(background.slice(i,i+2),16))
+  const isBackground=(i: number) => pixels[i] === r && pixels[i+1] === g && pixels[i+2] === b
+  let foreground=0
+  for (let i=0; i<pixels.length; i+=4) if (!isBackground(i)) foreground++
+  if (!foreground || foreground === width*height) return quantize(pixels,width,height,colors,name)
+  const samples=new Uint8ClampedArray(foreground*4)
+  for (let i=0,j=0; i<pixels.length; i+=4) if (!isBackground(i)) {
+    samples.set(pixels.subarray(i,i+4),j); j+=4
+  }
+  const fg=quantize(samples,foreground,1,colors-1,name)
+  const chart=createChart(name,height,width)
+  chart.palette=[{ name: 'BACKGROUND', color: background },...fg.palette]
+  let j=0
+  const flat=Array.from({ length: width*height }, (_,p) => isBackground(p*4) ? 0 : fg.cells[0][j++]+1)
+  chart.cells=Array.from({ length: height }, (_,row) => flat.slice((height-1-row)*width,(height-row)*width))
+  return chart
 }
